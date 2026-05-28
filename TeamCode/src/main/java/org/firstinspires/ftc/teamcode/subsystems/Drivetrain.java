@@ -8,6 +8,9 @@ import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.util.ElapsedTime;
 import org.firstinspires.ftc.robotcore.external.Telemetry;
 
+// NEW IMPORT FOR CURRENT SENSING
+import org.firstinspires.ftc.robotcore.external.navigation.CurrentUnit;
+
 // Import our custom math utilities
 import org.firstinspires.ftc.teamcode.util.PIDController;
 import org.firstinspires.ftc.teamcode.util.RateLimiter;
@@ -15,7 +18,7 @@ import org.firstinspires.ftc.teamcode.util.RateLimiter;
 public class Drivetrain {
     private DcMotorEx frontLeft, backLeft, frontRight, backRight;
     
-    // NEW: The Pinpoint Driver
+    // The Pinpoint Driver
     private GoBildaPinpointDriver pinpoint;
 
     // Encapsulated Control Variables
@@ -23,11 +26,14 @@ public class Drivetrain {
     private DriveState currentState = DriveState.MANUAL_DRIVE;
     private double targetHeading = 0.0;
     
-    private RateLimiter yLimiter = new RateLimiter(3.0); 
-    private RateLimiter xLimiter = new RateLimiter(3.0);
-    private RateLimiter rxLimiter = new RateLimiter(4.0);
+    private RateLimiter yLimiter = new RateLimiter(5.0); 
+    private RateLimiter xLimiter = new RateLimiter(5.0);
+    private RateLimiter rxLimiter = new RateLimiter(6.0);
     private PIDController headingPID = new PIDController(1.2, 0.0, 0.05);
     private ElapsedTime timer = new ElapsedTime();
+
+    // NEW: Current limiting threshold
+    private final double MAX_MOTOR_AMPS = 4.0;
 
     public Drivetrain(HardwareMap hardwareMap) {
         frontLeft = hardwareMap.get(DcMotorEx.class, "frontLeft");
@@ -43,7 +49,7 @@ public class Drivetrain {
         frontRight.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
         backRight.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
 
-        // NEW: Initialize the Pinpoint
+        // Initialize the Pinpoint
         pinpoint = hardwareMap.get(GoBildaPinpointDriver.class, "pinpoint");
         
         // These setup the odometry pods, but must be called even if you are just using it as an IMU
@@ -57,6 +63,20 @@ public class Drivetrain {
 
     public void resetTimer() {
         timer.reset();
+    }
+
+    /**
+     * NEW: Safely applies power to a motor while preventing it from exceeding our amp limit.
+     */
+    private void setLimitedPower(DcMotorEx motor, double targetPower) {
+        double currentDraw = motor.getCurrent(CurrentUnit.AMPS);
+
+        if (currentDraw > MAX_MOTOR_AMPS) {
+            double scaleFactor = MAX_MOTOR_AMPS / currentDraw;
+            motor.setPower(targetPower * scaleFactor);
+        } else {
+            motor.setPower(targetPower);
+        }
     }
 
     public void updateTeleOp(Gamepad gamepad, Telemetry telemetry) {
@@ -111,15 +131,27 @@ public class Drivetrain {
         rotX = rotX * 1.1; 
 
         double denominator = Math.max(Math.abs(rotY) + Math.abs(rotX) + Math.abs(rx), 1);
-        frontLeft.setPower(((rotY + rotX + rx) / denominator) * speedMultiplier);
-        backLeft.setPower(((rotY - rotX + rx) / denominator) * speedMultiplier);
-        frontRight.setPower(((rotY - rotX - rx) / denominator) * speedMultiplier);
-        backRight.setPower(((rotY + rotX - rx) / denominator) * speedMultiplier);
+        
+        // Calculate the raw target powers
+        double flPower = ((rotY + rotX + rx) / denominator) * speedMultiplier;
+        double blPower = ((rotY - rotX + rx) / denominator) * speedMultiplier;
+        double frPower = ((rotY - rotX - rx) / denominator) * speedMultiplier;
+        double brPower = ((rotY + rotX - rx) / denominator) * speedMultiplier;
+
+        // NEW: Send calculated power through our custom current limiter
+        setLimitedPower(frontLeft, flPower);
+        setLimitedPower(backLeft, blPower);
+        setLimitedPower(frontRight, frPower);
+        setLimitedPower(backRight, brPower);
 
         // 4. Telemetry
         telemetry.addData("Drive State", currentState);
         telemetry.addData("Pinpoint Heading", Math.toDegrees(botHeading));
         telemetry.addData("Drive Loop (ms)", Math.round(dt * 1000));
+        
+        // Optional: Watch your amp draw live
+        telemetry.addData("FL Amps", "%.2f", frontLeft.getCurrent(CurrentUnit.AMPS));
+        telemetry.addData("FR Amps", "%.2f", frontRight.getCurrent(CurrentUnit.AMPS));
     }
 
     private double getAngleDifference(double target, double current) {
