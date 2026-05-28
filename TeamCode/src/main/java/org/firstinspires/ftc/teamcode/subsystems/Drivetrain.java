@@ -65,14 +65,17 @@ public class Drivetrain {
         double rawX = gamepad.left_stick_x;
         double rawRx = gamepad.right_stick_x;
 
+        // Cube Inputs
         rawY = Math.pow(rawY, 3);
         rawX = Math.pow(rawX, 3);
         rawRx = Math.pow(rawRx, 3);
 
+        //Rate Limiter
         double y = yLimiter.calculate(rawY, dt);
         double x = xLimiter.calculate(rawX, dt);
         double rx = rxLimiter.calculate(rawRx, dt);
         
+        //Slow Mode
         double speedMultiplier = gamepad.right_bumper ? 0.3 : 1.0;
 
         if (gamepad.options) imu.resetYaw();
